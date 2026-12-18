@@ -190,7 +190,7 @@ function StlProbe({ modelPath, centered = true }) {
   );
 }
 
-function HeatmapProbe({ modelPath, onHeatmapSelect, onHeatmapRange}) {
+function HeatmapProbe({ modelPath, onHeatmapSelect, onHeatmapRange, centered = true, isSelected = true}) {
   const gltf = useLoader(GLTFLoader, modelPath);
   const [heatmapData, setHeatmapData] = useState(null);
   const [selectedPoint, setSelectedPoint] = useState(null);
@@ -198,6 +198,12 @@ function HeatmapProbe({ modelPath, onHeatmapSelect, onHeatmapRange}) {
   useEffect(() => {
     setSelectedPoint(null);
   }, [modelPath]);
+
+  useEffect(() => {
+    if (!isSelected) {
+      setSelectedPoint(null);
+    }
+  }, [isSelected]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -248,22 +254,28 @@ function HeatmapProbe({ modelPath, onHeatmapSelect, onHeatmapRange}) {
 
 
   const scene = useMemo(() => {
-    const clonedScene = gltf.scene.clone(true);
+  const clonedScene = gltf.scene.clone(true);
+
+  // Centrar únicamente en la visualización individual
+  if (centered) {
     const box = new Box3().setFromObject(clonedScene);
     const center = new Vector3();
     box.getCenter(center);
     clonedScene.position.sub(center);
-    clonedScene.traverse((object) => {
-      if (object.isMesh) {
-        object.castShadow = true;
-        object.material = object.material.clone();
-        object.material.vertexColors = true;
-        object.material.color.set("#ffffff");
-        object.material.needsUpdate = true;
-      }
-    });
-    return clonedScene;
-  }, [gltf]);
+  }
+
+  clonedScene.traverse((object) => {
+    if (object.isMesh) {
+      object.castShadow = true;
+      object.material = object.material.clone();
+      object.material.vertexColors = true;
+      object.material.color.set("#ffffff");
+      object.material.needsUpdate = true;
+    }
+  });
+
+  return clonedScene;
+  }, [gltf, centered]);
     
   const handleHeatmapClick = (event) => {
     event.stopPropagation();
@@ -292,7 +304,10 @@ function HeatmapProbe({ modelPath, onHeatmapSelect, onHeatmapRange}) {
 
     const averageValue = (valueA + valueB + valueC) / 3;
 
-    onHeatmapSelect?.(averageValue);
+    onHeatmapSelect?.(averageValue, {
+      minimum: heatmapData.minimum,
+      maximum: heatmapData.maximum,
+    });
 
     const localPoint = scene.worldToLocal(
       event.point.clone()
@@ -310,7 +325,7 @@ function HeatmapProbe({ modelPath, onHeatmapSelect, onHeatmapRange}) {
         onClick={handleHeatmapClick}
       >
         
-      {selectedPoint && (
+      {isSelected && selectedPoint && (
         <group position={selectedPoint}>
           {/* Borde negro */}
           <mesh
@@ -349,7 +364,7 @@ function HeatmapProbe({ modelPath, onHeatmapSelect, onHeatmapRange}) {
 
 
 //Funcion para centrar todo el conjunto de estructuras en modo multiple
-function MultipleStructures({ paths }) {
+function MultipleStructures({paths, showHeatmap = false, verifiedHeatmapPaths = [], onMultipleHeatmapSelect, selectedHeatmapStructure}) {
   const group = useRef(null);
   useEffect(() => {
     if (!group.current) return;
@@ -368,21 +383,36 @@ function MultipleStructures({ paths }) {
       -center.y,
       -center.z
     );
-  }, [paths]);
+  }, [paths, showHeatmap, verifiedHeatmapPaths]);
   return (
-    <group ref={group}>
-      {paths.map((path) => (
+  <group ref={group}>
+    {paths.map((path) => {
+      const useHeatmap =
+        showHeatmap && verifiedHeatmapPaths.includes(path);
+
+      return useHeatmap ? (
+        <HeatmapProbe
+          key={path}
+          modelPath={path.replace(".stl", "_heatmap.glb")}
+          centered={false}
+          onHeatmapSelect={(value, range) =>
+            onMultipleHeatmapSelect?.(path, value, range)
+          }
+          isSelected={selectedHeatmapStructure === path}
+        />
+      ) : (
         <StlProbe
           key={path}
           modelPath={path}
           centered={false}
         />
-      ))}
-    </group>
+      );
+    })}
+  </group>
   );
 }
 
-function Probe({pose,hasStl,modelAlignment,modelPath,visualizationMode,selectedStructures,showHeatmap, onHeatmapSelect, onHeatmapRange,}) {
+function Probe({pose,hasStl,modelAlignment,modelPath,visualizationMode,selectedStructures,showHeatmap, onHeatmapSelect, onHeatmapRange, verifiedHeatmapPaths = [], onMultipleHeatmapSelect, selectedHeatmapStructure}) {
   const group = useRef(null);
   const targetQuaternion = useRef(new Quaternion());
 
@@ -413,7 +443,7 @@ function Probe({pose,hasStl,modelAlignment,modelPath,visualizationMode,selectedS
             <ProceduralProbe />
           )
         ) : selectedStructures.length > 0 ? (
-          <MultipleStructures paths={selectedStructures} />
+          <MultipleStructures paths={selectedStructures} showHeatmap={showHeatmap} verifiedHeatmapPaths={verifiedHeatmapPaths} onMultipleHeatmapSelect={onMultipleHeatmapSelect} selectedHeatmapStructure={selectedHeatmapStructure}/>
         ) : null}
       </Suspense>
       </group>
@@ -440,14 +470,31 @@ function ReferenceAnchors() {
   );
 }
 
-function Scene({pose,hasStl,modelAlignment,modelPath,visualizationMode,selectedStructures,showHeatmap,hasHeatmap,onHeatmapSelect, onHeatmapRange,}) {
+function Scene({pose,hasStl,modelAlignment,modelPath,visualizationMode,selectedStructures,showHeatmap,hasHeatmap,onHeatmapSelect, onHeatmapRange, verifiedHeatmapPaths = [], onMultipleHeatmapSelect, selectedHeatmapStructure}) {
   return (
     <Canvas camera={{ position: [0, 0, 3], fov: 44 }} shadows>
       <color attach="background" args={["#eef3f4"]} />
       <ambientLight intensity={0.75} />
       <directionalLight position={[4, 5, 3]} intensity={1.8} castShadow />
       <ReferenceAnchors />
-      <Probe pose={pose}hasStl={hasStl}modelAlignment={modelAlignment}modelPath={modelPath}visualizationMode={visualizationMode}selectedStructures={selectedStructures}showHeatmap={showHeatmap && hasHeatmap}onHeatmapSelect={onHeatmapSelect}onHeatmapRange={onHeatmapRange}/>
+      <Probe
+        pose={pose}
+        hasStl={hasStl}
+        modelAlignment={modelAlignment}
+        modelPath={modelPath}
+        visualizationMode={visualizationMode}
+        selectedStructures={selectedStructures}
+        showHeatmap={
+          visualizationMode === "individual"
+            ? showHeatmap && hasHeatmap
+            : showHeatmap
+        }
+        onHeatmapSelect={onHeatmapSelect}
+        onHeatmapRange={onHeatmapRange}
+        verifiedHeatmapPaths={verifiedHeatmapPaths}
+        onMultipleHeatmapSelect={onMultipleHeatmapSelect}
+        selectedHeatmapStructure={selectedHeatmapStructure}
+      />
       <Grid args={[7, 7]} position={[0, -1.05, 0]} cellColor="#b9c9ce" sectionColor="#6f8f99" fadeDistance={14} />
       <ContactShadows position={[0, -1.02, 0]} opacity={0.28} blur={2.4} />
       <Environment preset="city" />
@@ -474,9 +521,19 @@ function DesktopApp() {
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [showHeatmapInfo, setShowHeatmapInfo] = useState(false);
   const [selectedHeatmapValue, setSelectedHeatmapValue] = useState(null);
+  const [selectedHeatmapStructure, setSelectedHeatmapStructure] = useState(null);
   const [verifiedHeatmapPath, setVerifiedHeatmapPath] = useState("");
   const hasHeatmap = verifiedHeatmapPath === modelPath && !!modelPath;
   const [heatmapRange, setHeatmapRange] = useState(null);
+
+  const [verifiedHeatmapPaths, setVerifiedHeatmapPaths] = useState([]);
+  const hasMultipleHeatmaps = selectedStructures.some(
+    (path) => verifiedHeatmapPaths.includes(path)
+  );
+  const canShowHeatmap =
+    visualizationMode === "individual"
+      ? hasHeatmap
+      : hasMultipleHeatmaps;
 
   const phoneUrl = `${window.location.origin}/controller/${room}`;
 
@@ -548,6 +605,12 @@ function DesktopApp() {
       );
   };
 
+  const handleMultipleHeatmapSelect = (path, value, range) => {
+    setSelectedHeatmapStructure(path);
+    setSelectedHeatmapValue(value);
+    setHeatmapRange(range);
+  };
+
   const handleStructureToggle = (path) => {
     setSelectedStructures((current) => {
       if (current.includes(path)) {
@@ -583,8 +646,21 @@ function DesktopApp() {
   // Limpiar el valor seleccionado cuando cambia la visualización
   useEffect(() => {
     setSelectedHeatmapValue(null);
+    setSelectedHeatmapStructure(null);
     setHeatmapRange(null);
   }, [modelPath, selectedPatient, visualizationMode, showHeatmap]);
+
+  useEffect(() => {
+  if (
+    visualizationMode === "multiple" &&
+    selectedHeatmapStructure &&
+    !selectedStructures.includes(selectedHeatmapStructure)
+  ) {
+    setSelectedHeatmapStructure(null);
+    setSelectedHeatmapValue(null);
+    setHeatmapRange(null);
+  }
+}, [selectedStructures, selectedHeatmapStructure, visualizationMode]);
 
   useEffect(() => {
   if (!modelPath) {
@@ -599,6 +675,7 @@ function DesktopApp() {
 
   // Comprobar si existe el mapa de calor GLB
   useEffect(() => {
+    if (visualizationMode !== "individual") return;
     let cancelled = false;
     setVerifiedHeatmapPath("");
     if (!modelPath) {
@@ -632,7 +709,58 @@ function DesktopApp() {
     return () => {
       cancelled = true;
     };
-  }, [modelPath]);
+  }, [modelPath, visualizationMode]);
+
+  // Comprobar los mapas de calor disponibles en modo múltiple
+  useEffect(() => {
+    let cancelled = false;
+    setVerifiedHeatmapPaths([]);
+    if (visualizationMode !== "multiple") return;
+    if (selectedStructures.length === 0) {
+      setShowHeatmap(false);
+      return;
+    }
+    const verifyHeatmaps = async () => {
+      const results = await Promise.all(
+        selectedStructures.map(async (path) => {
+          const heatmapPath = path.replace(".stl", "_heatmap.glb");
+          try {
+            const response = await fetch(heatmapPath, {
+              method: "HEAD",
+            });
+            const contentType =
+              response.headers.get("content-type") || "";
+            const isValidGLB =
+              response.ok &&
+              !contentType.includes("text/html") &&
+              (
+                contentType.includes("model/gltf-binary") ||
+                contentType.includes("application/octet-stream")
+              );
+            return isValidGLB ? path : null;
+          } catch {
+            return null;
+          }
+        })
+      );
+
+      if (!cancelled) {
+        const validPaths = results.filter((path) => path !== null);
+
+        setVerifiedHeatmapPaths(validPaths);
+
+        if (validPaths.length === 0) {
+          setShowHeatmap(false);
+        }
+      }
+    };
+
+    verifyHeatmaps();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedStructures, visualizationMode]);
 
   const handleMessage = useCallback(
     (message) => {
@@ -668,7 +796,21 @@ function DesktopApp() {
   return (
     <main className="shell">
       <section className="viewer">
-        <Scene pose={pose}hasStl={hasStl}modelAlignment={modelAlignment}modelPath={modelPath}visualizationMode={visualizationMode}selectedStructures={selectedStructures}showHeatmap={showHeatmap}hasHeatmap={hasHeatmap}onHeatmapSelect={setSelectedHeatmapValue}onHeatmapRange={setHeatmapRange}/>
+        <Scene
+          pose={pose}
+          hasStl={hasStl}
+          modelAlignment={modelAlignment}
+          modelPath={modelPath}
+          visualizationMode={visualizationMode}
+          selectedStructures={selectedStructures}
+          showHeatmap={showHeatmap}
+          hasHeatmap={hasHeatmap}
+          onHeatmapSelect={setSelectedHeatmapValue}
+          onHeatmapRange={setHeatmapRange}
+          verifiedHeatmapPaths={verifiedHeatmapPaths}
+          onMultipleHeatmapSelect={handleMultipleHeatmapSelect}
+          selectedHeatmapStructure={selectedHeatmapStructure}
+        />
       </section>
       <aside className="panel">
         <div className="brand">
@@ -715,12 +857,7 @@ function DesktopApp() {
             onClick={() => {
               const nextMode =
                 visualizationMode === "individual" ? "multiple" : "individual";
-
               setVisualizationMode(nextMode);
-
-              if (nextMode === "multiple") {
-                setShowHeatmap(false);
-              }
             }}
             aria-label="Cambiar modo de visualización"
           >
@@ -742,8 +879,8 @@ function DesktopApp() {
           <button
             type="button"
             className={`toggle-switch ${showHeatmap ? "multiple" : ""}`}
-            onClick={() => setShowHeatmap((current) => hasHeatmap && !current)}
-            disabled={visualizationMode === "multiple" || !hasHeatmap}
+            onClick={() => setShowHeatmap((current) => canShowHeatmap && !current)}
+            disabled={!canShowHeatmap}
             aria-label="Activar o desactivar mapa de calor"
             aria-pressed={showHeatmap}
           >
@@ -754,8 +891,43 @@ function DesktopApp() {
             Activado
           </span>
         </div>
+        {/* Mensajes informativos del mapa de calor */}
+        {visualizationMode === "multiple" &&
+          selectedStructures.length === 0 && (
+            <p className="heatmap-info">
+              Seleccioná al menos una estructura para visualizar
+              su mapa de calor.
+            </p>
+        )}
+        {visualizationMode === "multiple" &&
+          selectedStructures.length > 0 &&
+          selectedStructures.some(
+            (path) => !verifiedHeatmapPaths.includes(path)
+          ) && (
+            <p className="heatmap-info">
+              Las estructuras sin mapa de calor disponible
+              se muestran con su material original.
+            </p>
+        )}
+        {visualizationMode === "individual" &&
+          modelPath &&
+          !hasHeatmap && (
+            <p className="heatmap-info">
+              La estructura seleccionada no cuenta con un
+              mapa de calor disponible.
+            </p>
+        )}
+        {visualizationMode === "multiple" &&
+          showHeatmap &&
+          canShowHeatmap &&
+          !selectedHeatmapStructure && (
+            <p className="heatmap-info">
+              Seleccioná una región de una estructura para
+              consultar su valor de oclusión y su escala de colores.
+            </p>
+        )}
         
-        {showHeatmap && hasHeatmap && visualizationMode === "individual" && (
+        {showHeatmap && canShowHeatmap && (visualizationMode === "individual" || (selectedHeatmapStructure && heatmapRange)) && (
           
           <div className="heatmap-legend">
             <div className="heatmap-legend-header">
@@ -771,7 +943,22 @@ function DesktopApp() {
               </button>
             </div>
 
-
+            {visualizationMode === "multiple" &&
+            selectedHeatmapStructure && (
+              <p className="heatmap-legend-info">
+                Estructura:{" "}
+                {selectedHeatmapStructure
+                  .replace("/shared/", "")
+                  .replace(".stl", "")
+                  .split("_")
+                  .slice(2)
+                  .join(" ")}
+                {" - "}
+                {selectedHeatmapStructure.includes("_left_")
+                  ? "Izquierdo"
+                  : "Derecho"}
+              </p>
+          )}
             <div className="heatmap-gradient" />
 
             
@@ -814,18 +1001,34 @@ function DesktopApp() {
         )}
         
         {showHeatmap &&
-          hasHeatmap &&
-          visualizationMode === "individual" &&
-          selectedHeatmapValue !== null && (
-            <div className="heatmap-selected-value">
-              <strong>Valor de la región seleccionada</strong>
-              <p>{formatHeatmapValue(selectedHeatmapValue)}</p>
-              <span>
-                Promedio de los valores de oclusión de los
-                tres vértices del triángulo seleccionado.
-              </span>
-            </div>
-          )}
+        canShowHeatmap &&
+        selectedHeatmapValue !== null &&
+        (visualizationMode === "individual" ||
+          selectedStructures.includes(selectedHeatmapStructure)) && (
+          <div className="heatmap-selected-value">
+            <strong>Valor de la región seleccionada</strong>
+            {visualizationMode === "multiple" &&
+              selectedHeatmapStructure && (
+                <p>
+                  {selectedHeatmapStructure
+                    .replace("/shared/", "")
+                    .replace(".stl", "")
+                    .split("_")
+                    .slice(2)
+                    .join(" ")}
+                  {" - "}
+                  {selectedHeatmapStructure.includes("_left_")
+                    ? "Izquierdo"
+                    : "Derecho"}
+                </p>
+            )}
+            <p>{formatHeatmapValue(selectedHeatmapValue)}</p>
+            <span>
+              Promedio de los valores de oclusión de los
+              tres vértices del triángulo seleccionado.
+            </span>
+          </div>
+      )}
       </div>
       </div>
 
