@@ -826,14 +826,6 @@ function DesktopApp() {
               </span>
             </div>
           )}
-
-        {/* Mensaje informativo para estructuras derechas */}
-        {modelPath.includes("_right_") && (
-          <p className="heatmap-info">
-            ℹ️ El mapa de calor solo está disponible para las
-            estructuras izquierdas.
-          </p>
-        )}
       </div>
       </div>
 
